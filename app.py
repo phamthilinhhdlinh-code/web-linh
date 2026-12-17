@@ -1215,32 +1215,57 @@ def review_bonus_penalty(log_id):
     if status not in ['APPROVED', 'REJECTED']:
         return jsonify({'error': 'Trạng thái duyệt không hợp lệ'}), 400
 
-    conn = get_db()
-    cursor = conn.cursor()
-
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    last_error = None
 
-    try:
-        cursor.execute("""
-            UPDATE bonus_penalty_logs
-            SET status = ?, teacher_note = ?, reviewed_at = ?
-            WHERE id = ?;
-        """, (status, teacher_note, now_str, log_id))
-
-        conn.commit()
-
-        # Recalculate grades automatically
-        recalculate_all_final_grades(conn)
-
-        conn.close()
-        return jsonify({'message': f'Đã cập nhật trạng thái: {status}'})
-    except Exception as e:
+    for attempt in range(2):
+        conn = None
         try:
-            conn.rollback()
-        except Exception:
-            pass
-        conn.close()
-        return jsonify({'error': f'Lỗi hệ thống khi duyệt khai báo: {str(e)}'}), 400
+            conn = get_db()
+            cursor = conn.cursor()
+
+            # Check connection liveness before write
+            cursor.execute("SELECT 1;")
+            cursor.fetchone()
+
+            cursor.execute("""
+                UPDATE bonus_penalty_logs
+                SET status = ?, teacher_note = ?, reviewed_at = ?
+                WHERE id = ?;
+            """, (status, teacher_note, now_str, log_id))
+
+            # Recalculate grades automatically (commits UPDATE + final_grades together)
+            recalculate_all_final_grades(conn)
+
+            conn.close()
+            return jsonify({'message': f'Đã cập nhật trạng thái: {status}'})
+        except Exception as e:
+            last_error = e
+            if conn is not None:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+            err_msg = str(e).lower()
+            is_transient_ssl = any(k in err_msg for k in (
+                'ssl connection',
+                'consuming input failed',
+                'connection has been closed',
+                'server closed the connection',
+                'eof detected'
+            ))
+            if attempt == 0 and is_transient_ssl:
+                import time
+                time.sleep(0.15)
+                continue
+            break
+
+    return jsonify({'error': f'Lỗi hệ thống khi duyệt khai báo: {str(last_error)}'}), 400
 
 @app.route('/api/scores/batch-update', methods=['POST'])
 def update_scores():

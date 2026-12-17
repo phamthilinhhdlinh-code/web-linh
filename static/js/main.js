@@ -477,10 +477,10 @@ function renderTeacherPendingTable() {
       <td class="p-3 text-slate-300">${log.reason}</td>
       <td class="p-3 text-slate-400 text-xs">${log.declared_by_name || 'Nhóm trưởng'}</td>
       <td class="p-3 text-center space-x-2">
-        <button onclick="reviewLog(${log.id}, 'APPROVED')" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs px-3 py-1.5 rounded-lg font-medium shadow transition">
+        <button onclick="reviewLog(${log.id}, 'APPROVED', this)" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs px-3 py-1.5 rounded-lg font-medium shadow transition">
           <i class="fa-solid fa-check"></i> Duyệt
         </button>
-        <button onclick="reviewLog(${log.id}, 'REJECTED')" class="bg-rose-600 hover:bg-rose-500 text-white text-xs px-3 py-1.5 rounded-lg font-medium shadow transition">
+        <button onclick="reviewLog(${log.id}, 'REJECTED', this)" class="bg-rose-600 hover:bg-rose-500 text-white text-xs px-3 py-1.5 rounded-lg font-medium shadow transition">
           <i class="fa-solid fa-xmark"></i> Từ chối
         </button>
       </td>
@@ -490,7 +490,22 @@ function renderTeacherPendingTable() {
 }
 
 // Review Log (Approve / Reject)
-async function reviewLog(logId, status) {
+async function reviewLog(logId, status, btn) {
+  if (btn && btn.disabled) return;
+
+  const rowButtons = btn ? Array.from(btn.closest('td')?.querySelectorAll('button') || [btn]) : [];
+  const originalHtml = btn ? btn.innerHTML : '';
+
+  rowButtons.forEach(b => {
+    b.disabled = true;
+    b.classList.add('opacity-50', 'cursor-not-allowed');
+  });
+  if (btn) {
+    btn.innerHTML = status === 'APPROVED'
+      ? '<i class="fa-solid fa-spinner fa-spin"></i> Đang duyệt...'
+      : '<i class="fa-solid fa-spinner fa-spin"></i> Đang từ chối...';
+  }
+
   try {
     const data = await requestApi(`/api/bonus-penalty/${logId}/review`, {
       method: 'PUT',
@@ -501,6 +516,13 @@ async function reviewLog(logId, status) {
     showToast(data.message || `Đã ${status === 'APPROVED' ? 'chấp nhận' : 'từ chối'} khai báo!`, status === 'APPROVED' ? 'success' : 'info');
     await reloadDataStreams({ students: true, overview: true, groups: false, pendingLogs: true });
   } catch (err) {
+    if (btn) {
+      btn.innerHTML = originalHtml;
+    }
+    rowButtons.forEach(b => {
+      b.disabled = false;
+      b.classList.remove('opacity-50', 'cursor-not-allowed');
+    });
     console.error("Review error:", err);
     showToast(`Lỗi duyệt khai báo: ${err.message}`, "error");
   }
